@@ -32,6 +32,7 @@ $routes->group('api/pos', ['filter' => 'auth:kasir,admin'], static function ($ro
     $routes->post('checkout', 'KasirPosController::checkout');
     $routes->get('history', 'KasirPosController::myTransactions');
     $routes->get('receipt/(:num)', 'KasirPosController::receipt/$1');
+    $routes->post('print-receipt', 'KasirPosController::printEscPos');
 
     // rute transaksi tertunda (parked / held carts)
     $routes->get('held', 'KasirPosController::listHeldCarts');

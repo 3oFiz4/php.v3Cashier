@@ -765,17 +765,33 @@ body {
 }
 
 @media print {
+  @page {
+    size: 58mm auto;
+    margin: 0;
+  }
   body * {
     visibility: hidden;
+  }
+  .modal-overlay.active,
+  .modal-overlay.active .modal {
+    position: static;
+    overflow: visible;
+    background: transparent;
+    box-shadow: none;
+    border: none;
   }
   .receipt,
   .receipt * {
     visibility: visible;
+    color: #000 !important;
   }
   .receipt {
     position: absolute;
     left: 0;
     top: 0;
+    width: 100%;
+    max-width: 58mm;
+    padding: 2mm;
   }
 }
 

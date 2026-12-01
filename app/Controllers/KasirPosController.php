@@ -11,6 +11,7 @@ use App\Libraries\PromoEngine;
 use App\Libraries\FefoAllocator;
 use App\Libraries\QrisGenerator;
 use App\Libraries\AuditLogger;
+use App\Libraries\EscPosBuilder;
 use Config\Database;
 use Config\PosConfig;
 use Exception;
@@ -434,5 +435,36 @@ class KasirPosController extends BaseController
             'discrepancy'    => $selisihKas,
             'message'        => 'rekonsiliasi shift berhasil disimpan',
         ]);
+    }
+
+    // cetak struk thermal langsung via esc/pos (jaringan tcp:9100, windows share, atau com/lpt)
+    public function printEscPos(): void
+    {
+        AuthFilter::enforce(['kasir', 'admin'], true);
+        $input = $this->getJsonInput();
+
+        $targetType    = (string) ($input['target_type'] ?? 'network');
+        $targetAddress = trim((string) ($input['target_address'] ?? ''));
+        $paperWidth    = (int) ($input['paper_width'] ?? 58);
+        $cutPaper      = (bool) ($input['cut_paper'] ?? true);
+        $kickDrawer    = (bool) ($input['kick_drawer'] ?? false);
+
+        $txn = $input['transaction'] ?? null;
+        if (!is_array($txn) && !empty($input['id_transaksi'])) {
+            $txnModel = new TransaksiModel();
+            $txn      = $txnModel->getTransactionWithDetails((int) $input['id_transaksi']);
+        }
+
+        if (!is_array($txn)) {
+            $this->jsonResponse(['error' => 'data struk transaksi tidak ditemukan'], 404);
+        }
+
+        try {
+            $bytes = EscPosBuilder::buildReceipt($txn, $paperWidth, $cutPaper, $kickDrawer);
+            EscPosBuilder::sendRaw($bytes, $targetType, $targetAddress);
+            $this->jsonResponse(['success' => true, 'message' => 'struk berhasil dikirim ke printer thermal']);
+        } catch (Exception $e) {
+            $this->jsonResponse(['error' => $e->getMessage()], 400);
+        }
     }
 }

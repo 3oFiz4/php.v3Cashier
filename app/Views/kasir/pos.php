@@ -26,6 +26,9 @@
           <img src="/svg/hold.svg" alt="" class="svg-icon" /> Keranjang Tunda (<span id="heldCountBadge">0</span>) [F4]
         </button>
         <button class="btn btn-sm" onclick="openCashierHistoryModal()"><img src="/svg/transactions.svg" alt="" class="svg-icon" /> Riwayat Transaksi</button>
+        <button class="btn btn-sm" onclick="openHardwareModal()" title="Pengaturan Printer Thermal &amp; Scanner">
+          <img src="/svg/printer.svg" alt="" class="svg-icon svg-icon-sm" /> <span id="hwStatusBadge">Print 58mm</span>
+        </button>
         <button class="btn btn-sm" onclick="openCashierShortcutsModal()" title="Pintasan Keyboard [F1]">
           <img src="/svg/dashboard.svg" alt="" class="svg-icon svg-icon-sm" /> Shortcuts [F1]
         </button>
@@ -41,17 +44,23 @@
       <div class="products-panel">
         <div class="search-bar">
           <input
-            type="text"
+            type="search"
             id="barcodeScannerInput"
+            name="pos_barcode_scan"
             class="search-input"
             style="max-width: 240px; font-family: monospace;"
             placeholder="Scan Barcode + Enter..."
+            autocomplete="off"
+            data-lpignore="true"
           />
           <input
-            type="text"
+            type="search"
             id="searchInput"
+            name="pos_product_search"
             class="search-input"
             placeholder="Cari nama produk atau kode barcode..."
+            autocomplete="off"
+            data-lpignore="true"
           />
           <select id="categoryFilter" class="filter-select">
             <option value="all">Semua Kategori</option>
@@ -185,7 +194,7 @@
           </div>
           <div class="form-group">
             <label class="form-label">PIN Supervisor (Default: 123456)</label>
-            <input type="password" id="supervisorPinInput" class="form-input" placeholder="Masukkan 6 digit PIN" />
+            <input type="password" id="supervisorPinInput" name="supervisor_pin_otp" class="form-input" placeholder="Masukkan 6 digit PIN" autocomplete="one-time-code" inputmode="numeric" />
           </div>
         </div>
         <div class="modal-footer">
@@ -313,9 +322,135 @@
       </div>
     </div>
 
+    <div class="modal-overlay" id="hardwareSettingsModal">
+      <div class="modal" style="max-width: 560px">
+        <div class="modal-header">
+          <h3 style="display:inline-flex;align-items:center;gap:0.45rem;">
+            <img src="/svg/printer.svg" alt="" class="svg-icon" />
+            <span>Pengaturan Printer Thermal &amp; Scanner</span>
+          </h3>
+          <button class="modal-close" onclick="closeHardwareModal()">×</button>
+        </div>
+        <div class="modal-body" style="display:flex;flex-direction:column;gap:0.9rem;font-size:0.86rem;">
+          <div class="card" style="padding:0.85rem;">
+            <div style="font-weight:700;margin-bottom:0.55rem;">1. Printer Thermal</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.65rem;">
+              <div>
+                <label class="form-label">Mode Cetak</label>
+                <select id="hwPrintMode" class="form-input" onchange="onHardwareModeChange()">
+                  <option value="browser">Browser Thermal (58/80mm)</option>
+                  <option value="webserial">Direct Web Serial (COM / Bluetooth)</option>
+                  <option value="webusb">Direct WebUSB (ESC/POS USB)</option>
+                  <option value="backend">Server ESC/POS (LAN IP / Share / COM)</option>
+                </select>
+              </div>
+              <div>
+                <label class="form-label">Lebar Kertas</label>
+                <select id="hwPaperWidth" class="form-input">
+                  <option value="58">58 mm (32 kolom)</option>
+                  <option value="80">80 mm (48 kolom)</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="hwWebSerialBox" style="display:none;margin-top:0.65rem;padding:0.6rem;border:1px dashed var(--border);border-radius:6px;">
+              <div style="display:flex;gap:0.5rem;align-items:center;justify-content:space-between;">
+                <div>
+                  <label class="form-label" style="margin-bottom:0.2rem;">Baud Rate</label>
+                  <select id="hwBaudRate" class="form-input" style="width:130px;">
+                    <option value="9600">9600</option>
+                    <option value="19200">19200</option>
+                    <option value="38400">38400</option>
+                    <option value="115200">115200</option>
+                  </select>
+                </div>
+                <button type="button" class="btn btn-sm btn-dark" onclick="pairWebSerialPrinter()">Pilih Port Serial / Bluetooth</button>
+              </div>
+            </div>
+
+            <div id="hwWebUsbBox" style="display:none;margin-top:0.65rem;padding:0.6rem;border:1px dashed var(--border);border-radius:6px;">
+              <button type="button" class="btn btn-sm btn-dark" onclick="pairWebUsbPrinter()">Pilih Printer USB (WebUSB)</button>
+              <small style="display:block;color:var(--text-muted);margin-top:0.35rem;">Cocok untuk printer thermal USB ESC/POS langsung dari Chrome/Edge.</small>
+            </div>
+
+            <div id="hwBackendBox" style="display:none;margin-top:0.65rem;display:none;grid-template-columns:1fr 1.5fr;gap:0.6rem;">
+              <div>
+                <label class="form-label">Target ESC/POS</label>
+                <select id="hwBackendType" class="form-input">
+                  <option value="network">LAN IP (TCP:9100)</option>
+                  <option value="share">Windows Share (\\PC\POS)</option>
+                  <option value="port">Port Lokal (COM4 / LPT1)</option>
+                </select>
+              </div>
+              <div>
+                <label class="form-label">Alamat / Nama Target</label>
+                <input type="text" id="hwBackendAddress" class="form-input" placeholder="192.168.1.100:9100 atau COM4" />
+              </div>
+            </div>
+
+            <div style="display:flex;flex-wrap:wrap;gap:1rem;margin-top:0.65rem;">
+              <label style="display:inline-flex;align-items:center;gap:0.35rem;cursor:pointer;">
+                <input type="checkbox" id="hwAutoPrint" /> Cetak otomatis setelah bayar
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:0.35rem;cursor:pointer;">
+                <input type="checkbox" id="hwCutPaper" /> Potong kertas (ESC/POS)
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:0.35rem;cursor:pointer;">
+                <input type="checkbox" id="hwKickDrawer" /> Buka laci kasir
+              </label>
+            </div>
+
+            <div style="margin-top:0.65rem;">
+              <button type="button" class="btn btn-sm" onclick="ThermalPrinter.testPrint()">🖨️ Test Cetak Struk</button>
+            </div>
+          </div>
+
+          <div class="card" style="padding:0.85rem;">
+            <div style="font-weight:700;margin-bottom:0.55rem;">2. Barcode Scanner (X series -102 / USB HID)</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.65rem;">
+              <div>
+                <label class="form-label">Batas Jeda Ketik (ms)</label>
+                <input type="number" id="hwScanThreshold" class="form-input" min="30" max="500" value="120" />
+              </div>
+              <div>
+                <label class="form-label">Panjang Minimal Barcode</label>
+                <input type="number" id="hwScanMinLen" class="form-input" min="1" max="32" value="3" />
+              </div>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:1rem;margin-top:0.65rem;">
+              <label style="display:inline-flex;align-items:center;gap:0.35rem;cursor:pointer;">
+                <input type="checkbox" id="hwScanBeep" /> Bunyi beep saat scan
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:0.35rem;cursor:pointer;">
+                <input type="checkbox" id="hwScanTab" /> Terima akhiran Tab / Enter
+              </label>
+            </div>
+            <div style="margin-top:0.65rem;">
+              <label class="form-label">Tes Scanner Langsung (klik di sini lalu tembak barcode)</label>
+              <input type="text" id="scannerTestInput" class="form-input" style="font-family:monospace;" placeholder="Arahkan kursor ke sini &amp; scan..." />
+              <div id="scannerTestOutput" style="font-size:0.78rem;margin-top:0.3rem;color:var(--text-muted);">Menunggu scan...</div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn" onclick="closeHardwareModal()">Tutup [Esc]</button>
+          <button class="btn btn-dark" onclick="saveHardwareSettings()">Simpan Pengaturan</button>
+        </div>
+      </div>
+    </div>
+
     <div class="toast-container" id="toastContainer"></div>
 
+    <script>
+      window.POS_STORE_CONFIG = <?= json_encode([
+          'name'    => $posConfig->storeName ?? 'Ramstore Minimarket',
+          'tagline' => $posConfig->storeTagline ?? '',
+          'address' => $posConfig->storeAddress ?? '',
+          'phone'   => $posConfig->storePhone ?? '',
+      ], JSON_UNESCAPED_UNICODE) ?>;
+    </script>
     <script src="/assets/js/theme.js"></script>
+    <script src="/assets/js/printer.js"></script>
     <script src="/assets/js/cart.js"></script>
     <script src="/assets/js/barcode_shortcuts.js"></script>
     <script src="/assets/js/pos_app.js"></script>

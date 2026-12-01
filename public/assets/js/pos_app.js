@@ -2,6 +2,7 @@
 let allProducts = [];
 let allCategories = [];
 let activeShiftData = null;
+let lastReceiptTransaction = null;
 
 // inisialisasi komponen kasir saat halaman selesai dimuat
 document.addEventListener("DOMContentLoaded", () => {
@@ -27,7 +28,9 @@ function setupPosListeners() {
   const barcodeInput = document.getElementById("barcodeScannerInput");
   if (barcodeInput) {
     barcodeInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
+      const acceptTab =
+        typeof BarcodeAndShortcuts !== "undefined" && BarcodeAndShortcuts.getSettings().acceptTabSuffix;
+      if (e.key === "Enter" || e.code === "NumpadEnter" || (acceptTab && e.key === "Tab")) {
         e.preventDefault();
         const code = barcodeInput.value.trim();
         if (code) {
@@ -42,6 +45,18 @@ function setupPosListeners() {
   document.getElementById("cashAmountInput").addEventListener("input", recalculatePaymentSplit);
   document.getElementById("nonCashAmountInput").addEventListener("input", recalculatePaymentSplit);
   document.getElementById("paymentMethodSelect").addEventListener("change", handlePaymentMethodChange);
+
+  // bersihkan autofill browser jika sempat mengisi kotak pencarian/scanner saat halaman dimuat
+  [50, 250].forEach((delay) => {
+    setTimeout(() => {
+      ["searchInput", "barcodeScannerInput"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el && el.value && document.activeElement !== el) {
+          el.value = "";
+        }
+      });
+    }, delay);
+  });
 }
 
 // perbarui penunjuk waktu real-time pada bilah navigasi
@@ -85,21 +100,28 @@ async function loadPosCatalog() {
 
 // cari dan tambahkan produk otomatis saat barcode dipindai
 async function triggerBarcodeLookup(barcode) {
-  const localMatch = allProducts.find((p) => p.barcode === barcode);
+  const cleanBarcode = String(barcode || "").trim();
+  if (!cleanBarcode) return;
+
+  const localMatch = allProducts.find((p) => p.barcode && p.barcode.trim() === cleanBarcode);
   if (localMatch) {
     await Cart.add(localMatch, 1);
+    if (typeof BarcodeAndShortcuts !== "undefined") BarcodeAndShortcuts.playBeep(true);
     return;
   }
 
   try {
-    const res = await fetch(`/api/pos/barcode/${encodeURIComponent(barcode)}`);
+    const res = await fetch(`/api/pos/barcode/${encodeURIComponent(cleanBarcode)}`);
     const data = await res.json();
     if (data.success && data.product) {
       await Cart.add(data.product, 1);
+      if (typeof BarcodeAndShortcuts !== "undefined") BarcodeAndShortcuts.playBeep(true);
     } else {
-      showToast(data.error || `Barcode ${barcode} tidak ditemukan`, "error");
+      if (typeof BarcodeAndShortcuts !== "undefined") BarcodeAndShortcuts.playBeep(false);
+      showToast(data.error || `Barcode ${cleanBarcode} tidak ditemukan`, "error");
     }
   } catch (err) {
+    if (typeof BarcodeAndShortcuts !== "undefined") BarcodeAndShortcuts.playBeep(false);
     showToast("Gagal memindai barcode", "error");
   }
 }
@@ -328,6 +350,9 @@ async function confirmPayment() {
     if (data.success && data.transaction) {
       closePaymentModal();
       showReceipt(data.transaction);
+      if (typeof ThermalPrinter !== "undefined" && ThermalPrinter.getSettings().autoPrint) {
+        ThermalPrinter.print(data.transaction);
+      }
       Cart.clear();
       loadPosCatalog();
       loadActiveShiftStatus();
@@ -345,6 +370,7 @@ async function confirmPayment() {
 
 // render struk pembayaran ke dalam modal cetak thermal
 function showReceipt(txn) {
+  lastReceiptTransaction = txn;
   const content = document.getElementById("receiptContent");
   content.innerHTML = `
     <div class="receipt-header">
@@ -410,6 +436,10 @@ function closeReceiptModal() {
 }
 
 function printReceipt() {
+  if (typeof ThermalPrinter !== "undefined" && lastReceiptTransaction) {
+    ThermalPrinter.print(lastReceiptTransaction);
+    return;
+  }
   window.print();
 }
 
@@ -727,4 +757,83 @@ function showToast(message, type = "success") {
   toast.textContent = message;
   container.appendChild(toast);
   setTimeout(() => toast.remove(), 3000);
+}
+
+// kelola modal pengaturan printer thermal & barcode scanner
+function openHardwareModal() {
+  const p = ThermalPrinter.getSettings();
+  const s = BarcodeAndShortcuts.getSettings();
+
+  document.getElementById("hwPrintMode").value = p.mode;
+  document.getElementById("hwPaperWidth").value = String(p.paperWidth);
+  document.getElementById("hwBaudRate").value = String(p.baudRate);
+  document.getElementById("hwBackendType").value = p.backendType;
+  document.getElementById("hwBackendAddress").value = p.backendAddress || "";
+  document.getElementById("hwAutoPrint").checked = !!p.autoPrint;
+  document.getElementById("hwCutPaper").checked = !!p.cutPaper;
+  document.getElementById("hwKickDrawer").checked = !!p.kickDrawer;
+
+  document.getElementById("hwScanThreshold").value = s.thresholdMs;
+  document.getElementById("hwScanMinLen").value = s.minLength;
+  document.getElementById("hwScanBeep").checked = !!s.beepOnScan;
+  document.getElementById("hwScanTab").checked = !!s.acceptTabSuffix;
+  document.getElementById("scannerTestOutput").textContent = "Menunggu scan...";
+  document.getElementById("scannerTestOutput").style.color = "var(--text-muted)";
+
+  onHardwareModeChange();
+  document.getElementById("hardwareSettingsModal").classList.add("active");
+}
+
+function closeHardwareModal() {
+  const m = document.getElementById("hardwareSettingsModal");
+  if (m) m.classList.remove("active");
+}
+
+function onHardwareModeChange() {
+  const mode = document.getElementById("hwPrintMode").value;
+  document.getElementById("hwWebSerialBox").style.display = mode === "webserial" ? "block" : "none";
+  document.getElementById("hwWebUsbBox").style.display = mode === "webusb" ? "block" : "none";
+  document.getElementById("hwBackendBox").style.display = mode === "backend" ? "grid" : "none";
+}
+
+async function pairWebSerialPrinter() {
+  try {
+    ThermalPrinter.saveSettings({ baudRate: Number(document.getElementById("hwBaudRate").value) || 9600 });
+    await ThermalPrinter.connectWebSerial();
+    showToast("Printer Serial / Bluetooth terhubung", "success");
+  } catch (err) {
+    showToast((err && err.message) || "Gagal menghubungkan Web Serial", "error");
+  }
+}
+
+async function pairWebUsbPrinter() {
+  try {
+    await ThermalPrinter.connectWebUsb();
+    showToast("Printer USB (WebUSB) terhubung", "success");
+  } catch (err) {
+    showToast((err && err.message) || "Gagal menghubungkan WebUSB", "error");
+  }
+}
+
+function saveHardwareSettings() {
+  ThermalPrinter.saveSettings({
+    mode: document.getElementById("hwPrintMode").value,
+    paperWidth: Number(document.getElementById("hwPaperWidth").value) || 58,
+    baudRate: Number(document.getElementById("hwBaudRate").value) || 9600,
+    backendType: document.getElementById("hwBackendType").value,
+    backendAddress: document.getElementById("hwBackendAddress").value.trim(),
+    autoPrint: document.getElementById("hwAutoPrint").checked,
+    cutPaper: document.getElementById("hwCutPaper").checked,
+    kickDrawer: document.getElementById("hwKickDrawer").checked,
+  });
+
+  BarcodeAndShortcuts.saveSettings({
+    thresholdMs: Math.max(30, Math.min(500, Number(document.getElementById("hwScanThreshold").value) || 120)),
+    minLength: Math.max(1, Math.min(32, Number(document.getElementById("hwScanMinLen").value) || 3)),
+    beepOnScan: document.getElementById("hwScanBeep").checked,
+    acceptTabSuffix: document.getElementById("hwScanTab").checked,
+  });
+
+  closeHardwareModal();
+  showToast("Pengaturan Printer & Scanner disimpan", "success");
 }
